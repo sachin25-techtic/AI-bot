@@ -288,13 +288,22 @@ export class DocumentsService {
    * Retrieval: embed the question, then ask Postgres for the chunks whose
    * vectors are closest to it. `<=>` is pgvector's cosine-distance operator
    * (0 = same direction), so similarity = 1 - distance.
+   *
+   * `documentIds` limits the search to those documents. Omitted or empty =
+   * search every document.
    */
-  async search(question: string, limit = 5): Promise<Source[]> {
+  async search(
+    question: string,
+    limit = 5,
+    documentIds?: number[],
+  ): Promise<Source[]> {
     const [queryVector] = await this.ollama.embed([
       this.prefix('query', question),
     ]);
+    const onlyDocuments = documentIds?.length ? documentIds : null;
 
-    const rows = await this.db.query<{
+    const client = await this.db.pool.connect();
+    let rows: {
       document_id: number;
       filename: string;
       source_type: SourceType;
@@ -302,15 +311,34 @@ export class DocumentsService {
       page: number | null;
       content: string;
       score: number;
-    }>(
-      `SELECT c.document_id, d.filename, d.source_type, d.source_url, c.page, c.content,
-              1 - (c.embedding <=> $1::vector) AS score
-         FROM chunks c
-         JOIN documents d ON d.id = c.document_id
-        ORDER BY c.embedding <=> $1::vector
-        LIMIT $2`,
-      [toPgVector(queryVector), limit],
-    );
+    }[];
+    try {
+      await client.query('BEGIN');
+      if (onlyDocuments) {
+        // The HNSW index finds the ~40 nearest chunks of ALL documents first,
+        // and only then does WHERE drop the ones from unselected documents.
+        // If the selected document isn't among those 40, nothing is left.
+        // An iterative scan keeps searching the index until LIMIT rows pass
+        // the filter (pgvector 0.8+). SET LOCAL lasts until COMMIT.
+        await client.query('SET LOCAL hnsw.iterative_scan = strict_order');
+      }
+      ({ rows } = await client.query(
+        `SELECT c.document_id, d.filename, d.source_type, d.source_url, c.page, c.content,
+                1 - (c.embedding <=> $1::vector) AS score
+           FROM chunks c
+           JOIN documents d ON d.id = c.document_id
+          WHERE $3::int[] IS NULL OR c.document_id = ANY($3::int[])
+          ORDER BY c.embedding <=> $1::vector
+          LIMIT $2`,
+        [toPgVector(queryVector), limit, onlyDocuments],
+      ));
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
 
     return rows.map((r, i) => ({
       n: i + 1,

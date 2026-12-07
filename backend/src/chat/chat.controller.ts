@@ -72,6 +72,7 @@ export class ChatController {
 
       for await (const event of this.chat.reply(conversationId, body.message, {
         useDocuments: body.useDocuments ?? false,
+        documentIds: body.documentIds,
         temperature: body.temperature,
         signal: abort.signal,
       })) {

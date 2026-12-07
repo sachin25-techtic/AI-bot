@@ -1,5 +1,8 @@
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
+  IsInt,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -25,6 +28,17 @@ export class ChatRequestDto {
   @IsOptional()
   @IsBoolean()
   useDocuments?: boolean;
+
+  /**
+   * Only search these documents (ids from GET /api/documents).
+   * Omit it, or send an empty list, to search all documents.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  documentIds?: number[];
 
   /** 0 = predictable, higher = more random. Omit for the default (0.7 chat, 0.1 documents). */
   @IsOptional()

@@ -12,6 +12,10 @@ const SYSTEM_PROMPT =
 export const NOT_FOUND_MESSAGE =
   "I couldn't find that in the uploaded documents.";
 
+/** The same, when the search was limited to the documents the user selected. */
+export const NOT_FOUND_IN_SELECTED_MESSAGE =
+  "I couldn't find that in the selected documents.";
+
 /** (Phase 2) Used instead of SYSTEM_PROMPT when answering from documents. */
 const RAG_SYSTEM_PROMPT = `You are a helpful assistant that answers questions using the numbered sources provided with each question.
 
@@ -61,6 +65,8 @@ export type ChatStreamEvent =
 
 export interface ReplyOptions {
   useDocuments: boolean;
+  /** Only search these documents. Omitted or empty = all documents. */
+  documentIds?: number[];
   temperature?: number;
   signal?: AbortSignal;
 }
@@ -154,7 +160,7 @@ export class ChatService {
   async *reply(
     conversationId: string,
     userMessage: string,
-    { useDocuments, temperature, signal }: ReplyOptions,
+    { useDocuments, documentIds, temperature, signal }: ReplyOptions,
   ): AsyncGenerator<ChatStreamEvent> {
     const history = await this.store.recentMessages(
       conversationId,
@@ -166,17 +172,20 @@ export class ChatService {
     let sources: Source[] | undefined;
 
     if (useDocuments) {
-      sources = await this.retrieve(userMessage);
+      sources = await this.retrieve(userMessage, documentIds);
       yield { type: 'sources', sources };
 
       // Nothing relevant: answer "not found" ourselves. Asking the model with
       // no useful sources is exactly when it would make something up.
       if (sources.length === 0) {
-        yield { type: 'token', content: NOT_FOUND_MESSAGE };
+        const notFound = documentIds?.length
+          ? NOT_FOUND_IN_SELECTED_MESSAGE
+          : NOT_FOUND_MESSAGE;
+        yield { type: 'token', content: notFound };
         await this.store.appendTurn(
           conversationId,
           userMessage,
-          NOT_FOUND_MESSAGE,
+          notFound,
           sources,
         );
         return;
@@ -216,8 +225,15 @@ export class ChatService {
   }
 
   /** Finds the chunks relevant to the question, renumbered 1, 2, 3… */
-  private async retrieve(question: string): Promise<Source[]> {
-    const results = await this.documents.search(question, RETRIEVAL_TOP_K);
+  private async retrieve(
+    question: string,
+    documentIds?: number[],
+  ): Promise<Source[]> {
+    const results = await this.documents.search(
+      question,
+      RETRIEVAL_TOP_K,
+      documentIds,
+    );
     const best = results[0]?.score ?? 0;
     return results
       .filter((s) => s.score >= this.minScore)

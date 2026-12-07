@@ -5,7 +5,7 @@ A local AI chatbot. The LLM, the embeddings and the database all run on your mac
 - **Streaming chat** through Ollama's OpenAI-compatible API, sent to the browser over server-sent events (SSE), with a temperature control
 - **Chat history like ChatGPT**: saved chats in a sidebar, AI-generated titles, rename, delete and search, and a URL per chat (`/c/<id>`)
 - **Summarise text**: returns JSON (title, summary, 3 keywords) validated against a schema, and retried if the model's output is invalid
-- **Chat with your documents (RAG)**: PDF, DOCX and web pages, with citations showing the document and page, a "not found" answer when nothing relevant is found, and re-uploads that replace the old version instead of duplicating it
+- **Chat with your documents (RAG)**: PDF, DOCX and web pages, answering from all documents or only the ones you tick, with citations showing the document and page, a "not found" answer when nothing relevant is found, and re-uploads that replace the old version instead of duplicating it
 - **Clear errors**: timeouts, retries, and a friendly message when Ollama isn't running
 
 ```
@@ -32,7 +32,7 @@ Run the backend tests with `npm test` in `backend/`. All settings (model, temper
 ## How RAG answers a question
 
 ```
-question ──embed──▶ pgvector: 5 closest chunks
+question ──embed──▶ pgvector: 5 closest chunks (only from the ticked documents, if any)
    ├─ drop chunks scoring below 0.6
    ├─ none left? ──▶ "I couldn't find that in the uploaded documents." (no LLM call)
    └─ else ──▶ prompt with numbered sources ──LLM──▶ "Employees get 27 days [1]." ──▶ [1] = handbook.pdf · page 2
@@ -57,7 +57,7 @@ A re-upload with the same name replaces the old chunks. If the text hasn't chang
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/api/chat` | `{ message, conversationId?, useDocuments?, temperature? }` → SSE stream |
+| POST | `/api/chat` | `{ message, conversationId?, useDocuments?, documentIds?, temperature? }` → SSE stream |
 | GET / PATCH / DELETE | `/api/conversations[/:id]` | List, open, rename and delete chats |
 | POST | `/api/summarise` | `{ text }` → `{ summary: { title, summary, keywords }, attempts }` |
 | POST | `/api/documents` | Upload a PDF or DOCX (max 25 MB) |
